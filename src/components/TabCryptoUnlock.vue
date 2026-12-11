@@ -45,8 +45,8 @@ async function submit() {
   error.value = ''
 
   if (isSetup.value) {
-    if (password.value.length < 4) {
-      error.value = '加密密码至少 4 个字符'
+    if (password.value.length < 8) {
+      error.value = '加密密码至少 8 个字符'
       return
     }
     if (password.value !== password2.value) {
@@ -121,12 +121,12 @@ async function submit() {
         </div>
         <p class="muted">
           <template v-if="isSetup">
-            首次添加 / 打开「{{ tab.name }}」须先设置加密密码，完成后才会启用笔记读写。
-            本机将自动记住密码；校验信息写入 <code>.nw-crypto.json</code> 便于多机同步。
+            首次添加 / 打开「{{ tab.name }}」须先设置加密密码（至少 8 位），完成后才会启用笔记读写。
+            数据密钥经 Argon2 包装后写入 <code>.nw-crypto.json</code>（不含密码），换电脑用同一密码解锁。
             若目录里已有加密笔记，请在「原加密密码」填入当初的密码。
           </template>
           <template v-else>
-            「{{ tab.name }}」需要解锁。本机若曾设置过密码会自动解锁；否则请手动输入。
+            「{{ tab.name }}」需要解锁。本次运行期间解锁过可免输；重启后请再输入加密密码。
           </template>
         </p>
 
@@ -147,7 +147,7 @@ async function submit() {
             v-model="password"
             type="password"
             autocomplete="off"
-            :placeholder="isSetup ? '至少 4 个字符' : '此 Tab 的笔记加密密码'"
+            :placeholder="isSetup ? '至少 8 个字符' : '此 Tab 的笔记加密密码'"
             :disabled="busy"
           />
         </label>

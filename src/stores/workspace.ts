@@ -41,6 +41,10 @@ export function tabHasOwnCrypto(tab: WorkspaceTab | null | undefined): boolean {
   return !!(tab?.cryptoSalt && tab?.cryptoHash)
 }
 
+function isWrappedDekMarker(salt?: string, hash?: string): boolean {
+  return salt === 'v2' && hash === 'wrapped-dek'
+}
+
 export const useWorkspaceStore = defineStore('workspace', () => {
   const tabs = ref<WorkspaceTab[]>([])
   const activeId = ref<string | null>(null)
@@ -123,21 +127,22 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   }
 
   async function loadRememberedPasswords() {
+    rememberedByPath.value = {}
     try {
-      const saved =
-        (await store.get<Record<string, string>>('rememberedWorkspaceCrypto')) ?? {}
-      rememberedByPath.value = saved && typeof saved === 'object' ? { ...saved } : {}
+      // Previously stored plaintext workspace passwords; never keep those on disk.
+      await store.delete('rememberedWorkspaceCrypto')
+      await store.save()
     } catch {
-      rememberedByPath.value = {}
+      /* ignore */
     }
   }
 
   async function persistRememberedPasswords() {
     try {
-      await store.set('rememberedWorkspaceCrypto', { ...rememberedByPath.value })
+      await store.delete('rememberedWorkspaceCrypto')
       await store.save()
     } catch (e) {
-      console.warn('persist remembered crypto failed', e)
+      console.warn('clear remembered crypto failed', e)
     }
   }
 
@@ -319,8 +324,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         }
         return
       }
-      // Tab has verify but vault folder does not → write it into the folder
-      if (tabHasOwnCrypto(tab)) {
+      // Legacy SHA verify on the tab, but folder has no wrap yet → copy it in
+      if (tabHasOwnCrypto(tab) && !isWrappedDekMarker(tab.cryptoSalt, tab.cryptoHash)) {
         await api.sync.vaultSetVerify(tab.path, tab.cryptoSalt!, tab.cryptoHash!)
       }
     } catch (e) {
@@ -345,7 +350,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       tabs.value[idx] = { ...tabs.value[idx], cryptoSalt: salt, cryptoHash: hash }
     }
     await persistTabs()
-    if (tab.path.trim()) {
+    if (tab.path.trim() && !isWrappedDekMarker(salt, hash)) {
       try {
         await api.sync.vaultSetVerify(tab.path, salt, hash)
       } catch (e) {
@@ -379,13 +384,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (!cached) {
       const remembered = rememberedPasswordFor(tab.path)
       if (remembered) {
-        const ok = await api.lock.verify(remembered, tab.cryptoSalt!, tab.cryptoHash!)
+        const ok = tab.path.trim()
+          ? await api.sync.vaultTryUnlock(tab.path, remembered)
+          : false
         if (ok) {
           cached = remembered
           tabCryptoPasswords.set(tab.id, remembered)
           unlockedTabIds.value = { ...unlockedTabIds.value, [tab.id]: true }
         } else {
-          // Stale remembered password — drop it
           await forgetPathPassword(tab.path)
         }
       }
@@ -412,17 +418,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     let ok = false
-    if (tabHasOwnCrypto(tab)) {
-      ok = await api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
-    }
-    // Fallback: prove against vault files / vault verify (other PC / lost settings)
-    if (!ok && tab.path.trim()) {
+    if (tab.path.trim()) {
       ok = await api.sync.vaultTryUnlock(tab.path, password)
       if (ok) {
-        // Write/repair verify into folder so other PCs unlock with the same password
-        const made = await api.lock.hash(password)
-        await persistTabCryptoVerify(tab, made.salt, made.hash)
+        const vault = await api.sync.vaultGetVerify(tab.path)
+        if (vault?.salt && vault?.hash) {
+          await persistTabCryptoVerify(tab, vault.salt, vault.hash)
+        }
       }
+    }
+    if (!ok && tabHasOwnCrypto(tab) && tab.cryptoSalt !== 'v2') {
+      ok = await api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
     }
     if (!ok) return false
 
@@ -443,20 +449,20 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (tab.path.trim()) {
       await syncTabCryptoFromVault(tab)
     }
-    if (tabHasOwnCrypto(tab)) {
-      return api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
-    }
     if (tab.path.trim()) {
       return api.sync.vaultTryUnlock(tab.path, password)
     }
-    return [...password].length >= 4
+    if (tabHasOwnCrypto(tab) && tab.cryptoSalt !== 'v2') {
+      return api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
+    }
+    return [...password].length >= 8
   }
 
   /**
    * Set or change this tab's encryption password and re-encrypt its workspace.
    */
   async function setTabCryptoPassword(tabId: string, current: string, next: string) {
-    if ([...next].length < 4) throw new Error('加密密码至少 4 个字符')
+    if ([...next].length < 8) throw new Error('加密密码至少 8 个字符')
     const tab = tabs.value.find((t) => t.id === tabId)
     if (!tab) throw new Error('工作区不存在')
 
@@ -466,7 +472,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
     const firstTime = !tabHasOwnCrypto(tab)
     if (!firstTime) {
-      const ok = await api.lock.verify(current, tab.cryptoSalt!, tab.cryptoHash!)
+      const ok = tab.path.trim()
+        ? await api.sync.vaultTryUnlock(tab.path, current)
+        : tab.cryptoSalt === 'v2'
+          ? false
+          : await api.lock.verify(current, tab.cryptoSalt!, tab.cryptoHash!)
       if (!ok) throw new Error('当前加密密码不正确')
       await api.lock.sessionSet(current)
     } else if (current) {
@@ -493,10 +503,18 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       await api.lock.sessionSet(next)
     }
 
-    const made = await api.lock.hash(next)
     cacheTabPassword(tabId, next)
     pendingCryptoUnlockTabId.value = null
-    await persistTabCryptoVerify(tab, made.salt, made.hash)
+    if (tab.path.trim()) {
+      const vault = await api.sync.vaultGetVerify(tab.path)
+      if (vault?.salt && vault?.hash) {
+        await persistTabCryptoVerify(tab, vault.salt, vault.hash)
+      } else {
+        await persistTabs()
+      }
+    } else {
+      await persistTabCryptoVerify(tab, 'v2', 'wrapped-dek')
+    }
 
     if (activeId.value === tabId && tab.path.trim()) {
       await loadRoot(tab.path, { skipCryptoBind: true })
@@ -514,9 +532,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       await syncTabCryptoFromVault(tab)
     }
 
-    let ok = await api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
-    if (!ok && tab.path.trim()) {
+    let ok = false
+    if (tab.path.trim()) {
       ok = await api.sync.vaultTryUnlock(tab.path, password)
+    }
+    if (!ok && tabHasOwnCrypto(tab) && tab.cryptoSalt !== 'v2') {
+      ok = await api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
     }
     if (!ok) throw new Error('当前加密密码不正确')
 
@@ -802,7 +823,11 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     for (const tab of tabs.value) {
       if (!tabHasOwnCrypto(tab)) continue
       try {
-        const ok = await api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
+        const ok = tab.path.trim()
+          ? await api.sync.vaultTryUnlock(tab.path, password)
+          : tab.cryptoSalt !== 'v2'
+            ? await api.lock.verify(password, tab.cryptoSalt!, tab.cryptoHash!)
+            : false
         if (ok) cacheTabPassword(tab.id, password)
       } catch {
         /* ignore */

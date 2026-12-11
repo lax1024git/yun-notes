@@ -218,8 +218,8 @@ async function saveCryptoPassword() {
     toast.error('请输入当前加密密码')
     return
   }
-  if (cryptoPwd.value.length < 4) {
-    toast.error('新加密密码至少 4 个字符')
+  if (cryptoPwd.value.length < 8) {
+    toast.error('新加密密码至少 8 个字符')
     return
   }
   if (cryptoPwd.value !== cryptoPwd2.value) {
@@ -238,7 +238,7 @@ async function saveCryptoPassword() {
     cryptoPwd2.value = ''
     toast.success(
       tab.value.path
-        ? '此工作区加密密码已保存，笔记已用新密钥重加密'
+        ? '此工作区加密密码已保存（仅重新包装密钥）'
         : '此工作区加密密码已保存',
     )
   } catch (e) {
@@ -307,7 +307,7 @@ async function clearOwnCrypto() {
             <input v-model="cryptoCurrent" type="password" autocomplete="off" />
           </label>
           <label class="stack">
-            <span class="muted">新加密密码</span>
+            <span class="muted">新加密密码（至少 8 个字符）</span>
             <input v-model="cryptoPwd" type="password" autocomplete="new-password" />
           </label>
           <label class="stack">

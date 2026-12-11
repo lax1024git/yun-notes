@@ -10,6 +10,7 @@ export const useSettingsStore = defineStore('settings', () => {
   const remoteUrl = ref('')
   const recentWorkspaces = ref<string[]>([])
   const theme = ref<ThemeMode>('system')
+  const alwaysOnTop = ref(false)
   const ready = ref(false)
 
   /** 启动密码锁（仅 UI 解锁，不参与笔记加解密） */
@@ -28,6 +29,8 @@ export const useSettingsStore = defineStore('settings', () => {
     remoteUrl.value = (await store.get<string>('remoteUrl')) ?? ''
     recentWorkspaces.value = (await store.get<string[]>('recentWorkspaces')) ?? []
     theme.value = ((await store.get<ThemeMode>('theme')) ?? 'system') as ThemeMode
+    alwaysOnTop.value = (await store.get<boolean>('alwaysOnTop')) ?? false
+    await applyAlwaysOnTop(alwaysOnTop.value)
     lockEnabled.value = (await store.get<boolean>('lockEnabled')) ?? false
     lockSalt.value = (await store.get<string>('lockSalt')) ?? ''
     lockHash.value = (await store.get<string>('lockHash')) ?? ''
@@ -124,6 +127,30 @@ export const useSettingsStore = defineStore('settings', () => {
     }
   }
 
+  async function applyAlwaysOnTop(on: boolean) {
+    try {
+      const { getCurrentWindow } = await import('@tauri-apps/api/window')
+      await getCurrentWindow().setAlwaysOnTop(on)
+    } catch {
+      /* ignore when not running inside Tauri */
+    }
+  }
+
+  async function setAlwaysOnTop(on: boolean) {
+    alwaysOnTop.value = on
+    await applyAlwaysOnTop(on)
+    try {
+      await store.set('alwaysOnTop', on)
+      await store.save()
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function toggleAlwaysOnTop() {
+    await setAlwaysOnTop(!alwaysOnTop.value)
+  }
+
   async function setTheme(mode: ThemeMode) {
     theme.value = mode
     applyTheme(mode)
@@ -151,6 +178,7 @@ export const useSettingsStore = defineStore('settings', () => {
     remoteUrl,
     recentWorkspaces,
     theme,
+    alwaysOnTop,
     ready,
     lockEnabled,
     lockSalt,
@@ -161,6 +189,8 @@ export const useSettingsStore = defineStore('settings', () => {
     saveToken,
     saveRemoteUrl,
     setTheme,
+    setAlwaysOnTop,
+    toggleAlwaysOnTop,
     applyTheme,
     enableLock,
     changeLockPassword,

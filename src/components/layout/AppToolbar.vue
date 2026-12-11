@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useEditorStore } from '../../stores/editor'
+import { useSettingsStore } from '../../stores/settings'
 import { useWorkspaceStore } from '../../stores/workspace'
 import QuickToolbox from '../toolbox/QuickToolbox.vue'
 
 const editor = useEditorStore()
 const workspace = useWorkspaceStore()
+const settings = useSettingsStore()
 
 const title = computed(() => 'LAX1024 TOOLS')
 const pathLabel = computed(() => workspace.currentFile ?? 'NO FILE SELECTED')
@@ -35,6 +37,16 @@ defineExpose({ save })
     </div>
     <div class="actions">
       <QuickToolbox />
+      <button
+        type="button"
+        class="pin"
+        :class="{ on: settings.alwaysOnTop }"
+        :aria-pressed="settings.alwaysOnTop"
+        :title="settings.alwaysOnTop ? '取消窗口置顶' : '窗口置顶'"
+        @click="settings.toggleAlwaysOnTop()"
+      >
+        {{ settings.alwaysOnTop ? '已置顶' : '置顶' }}
+      </button>
       <select v-model="editor.mode" aria-label="编辑模式" class="mode">
         <option value="edit">编辑</option>
         <option value="split">分栏</option>
@@ -137,5 +149,16 @@ defineExpose({ save })
   padding: 0.3rem 0.45rem;
   font-family: var(--font-mono);
   font-size: 0.8rem;
+}
+.pin {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  padding: 0.3rem 0.55rem;
+}
+.pin.on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
 }
 </style>

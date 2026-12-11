@@ -1,8 +1,8 @@
 //! Single-directory workspace: notes encrypted on disk; UI decrypts on display.
 
 use crate::crypto::{
-    self, decrypt_bytes, encrypt_bytes, key_for_vault, require_session_password,
-    rotate_meta_and_key, SharedCryptoSession,
+    self, decrypt_bytes, key_for_vault, rewrap_dek, require_session_password,
+    SharedCryptoSession, V2_TAB_HASH, V2_TAB_SALT,
 };
 use crate::skip::walk_keep;
 use crate::error::{AppError, AppResult};
@@ -87,40 +87,11 @@ fn rekey_workspace_inner(
     new_password: String,
     session: &SharedCryptoSession,
 ) -> AppResult<()> {
-    if new_password.chars().count() < 4 {
-        return Err(AppError::new("INVALID_ARGUMENT", "密码至少 4 个字符"));
-    }
+    crypto::ensure_workspace_password(&new_password)?;
     let dir = PathBuf::from(root);
     let old_password = require_session_password(session)?;
-    let old_key = key_for_vault(&old_password, &dir)?;
-    let new_key = rotate_meta_and_key(&new_password, &dir)?;
-
-    for entry in WalkDir::new(&dir)
-        .into_iter()
-        .filter_entry(|e| {
-            if e.path() == dir {
-                return true;
-            }
-            e.file_name()
-                .to_str()
-                .map(|n| walk_keep(&dir, e.path(), n))
-                .unwrap_or(true)
-        })
-        .filter_map(|e| e.ok())
-    {
-        let path = entry.path();
-        if !path.is_file() || !is_note_file(path) {
-            continue;
-        }
-        let Ok(raw) = fs::read(path) else { continue };
-        let plain = if raw.len() >= 3 && &raw[..3] == b"NW1" {
-            decrypt_bytes(&old_key, &raw)?
-        } else {
-            raw
-        };
-        let cipher = encrypt_bytes(&new_key, &plain)?;
-        fs::write(path, cipher)?;
-    }
+    // Rewrap the data key only. Git remains the control for who can commit/push.
+    let _dek = rewrap_dek(&old_password, &new_password, &dir)?;
 
     let mut guard = session
         .lock()
@@ -197,6 +168,12 @@ pub fn crypto_vault_get_verify(root: String) -> AppResult<Option<VaultVerify>> {
     let Some(meta) = crypto::load_meta(&dir)? else {
         return Ok(None);
     };
+    if meta.has_wrapped_key() {
+        return Ok(Some(VaultVerify {
+            salt: V2_TAB_SALT.to_string(),
+            hash: V2_TAB_HASH.to_string(),
+        }));
+    }
     match (meta.verify_salt, meta.verify_hash) {
         (Some(salt), Some(hash)) if !salt.is_empty() && !hash.is_empty() => {
             Ok(Some(VaultVerify { salt, hash }))
@@ -241,6 +218,16 @@ pub fn crypto_vault_try_unlock(
     }
 
     if let Some(meta) = crypto::load_meta(&dir)? {
+        if meta.has_wrapped_key() {
+            if key_for_vault(&password, &dir).is_err() {
+                return Ok(false);
+            }
+            let mut guard = session
+                .lock()
+                .map_err(|_| AppError::new("INTERNAL", "crypto session lock poisoned"))?;
+            guard.set_password(password);
+            return Ok(true);
+        }
         if meta.has_verify() {
             let salt = meta.verify_salt.as_deref().unwrap_or("");
             let hash = meta.verify_hash.as_deref().unwrap_or("");
@@ -248,6 +235,7 @@ pub fn crypto_vault_try_unlock(
             if !ok {
                 return Ok(false);
             }
+            let _ = key_for_vault(&password, &dir);
             let mut guard = session
                 .lock()
                 .map_err(|_| AppError::new("INTERNAL", "crypto session lock poisoned"))?;

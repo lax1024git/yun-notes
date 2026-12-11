@@ -153,6 +153,15 @@ async function disableAppLock() {
               <option value="dark">深色</option>
             </select>
           </label>
+          <label class="row pin-row">
+            <input
+              type="checkbox"
+              :checked="settings.alwaysOnTop"
+              @change="settings.setAlwaysOnTop(($event.target as HTMLInputElement).checked)"
+            />
+            <span>窗口置顶</span>
+          </label>
+          <p class="muted tip">开启后主窗口始终浮在其他程序之上，下次启动会记住此选项。</p>
         </section>
 
         <section class="stack section">
@@ -307,6 +316,14 @@ h3 {
 }
 .wrap {
   flex-wrap: wrap;
+}
+.pin-row {
+  gap: 0.45rem;
+  align-items: center;
+  font-size: 0.9rem;
+}
+.pin-row input {
+  width: auto;
 }
 .status {
   margin: 0;

@@ -72,8 +72,8 @@ export interface WorkspaceTab {
   /** Full git remote URL (may include token) */
   remoteUrl: string
   /**
-   * Per-tab note encryption password verify (SHA-256 salt/hash).
-   * When set, this tab uses its own crypto password independent of other tabs.
+   * Per-tab crypto marker synced from `.nw-crypto.json`.
+   * v2 uses sentinels (`v2` / `wrapped-dek`), not a password hash.
    */
   cryptoSalt?: string
   cryptoHash?: string

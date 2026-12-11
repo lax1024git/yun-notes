@@ -95,9 +95,10 @@ function statusColor(status: string) {
   <div class="stack">
     <h3>Git</h3>
     <p class="muted tip">
-      多机共用：各电脑打开同一 Git 仓库，使用<strong>相同的工作区加密密码</strong>。
-      编辑前先「拉取」，改完后「提交」并「推送」。请务必把
-      <code>.nw-crypto.json</code>（加密配置）一并提交。
+      加密只负责保密（密文进仓库）。谁能改文件、提交、推送到远程，由
+      <strong>Git 账号与仓库权限</strong>决定，软件内不再另做上传授权。
+      多机请用同一仓库、同一加密密码；编辑前先「拉取」，改完后「提交并推送」，并带上
+      <code>.nw-crypto.json</code>。
     </p>
 
     <template v-if="!workspace.root">
